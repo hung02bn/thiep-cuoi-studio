@@ -2,8 +2,10 @@ import React, { useState } from 'react';
 import {
   Calendar,
   CreditCard,
+  Download,
   Heart,
   Image as ImageIcon,
+  Link2,
   Plus,
   RotateCcw,
   Trash2,
@@ -12,11 +14,16 @@ import {
 import {
   GuestWish,
   RsvpEntry,
+  SIDE_LABELS,
   THEMES,
   VIETNAM_BANKS,
   WeddingConfig,
 } from '../types/wedding';
-import { slugifyCouple } from '../utils/share';
+import {
+  exportRsvpsToCsv,
+  hasOversizedEmbeddedImages,
+  slugifyCouple,
+} from '../utils/share';
 
 interface StudioEditorProps {
   config: WeddingConfig;
@@ -25,6 +32,7 @@ interface StudioEditorProps {
   onChange: (next: WeddingConfig) => void;
   onReset: () => void;
   onClearGuests: () => void;
+  onCopyGuestLink: (guestName: string) => void;
 }
 
 type EditorTab = 'general' | 'family' | 'story' | 'gift' | 'guests';
@@ -62,9 +70,11 @@ export const StudioEditor: React.FC<StudioEditorProps> = ({
   onChange,
   onReset,
   onClearGuests,
+  onCopyGuestLink,
 }) => {
   const [tab, setTab] = useState<EditorTab>('general');
   const [newPhotoUrl, setNewPhotoUrl] = useState('');
+  const [inviteGuestName, setInviteGuestName] = useState('');
 
   const updateNames = (groomName: string, brideName: string) => {
     onChange({
@@ -232,6 +242,27 @@ export const StudioEditor: React.FC<StudioEditorProps> = ({
                 onChange={(e) => onChange({ ...config, showFallingPetals: e.target.checked })}
               />
             </label>
+
+            <label className="toggle-row">
+              <span>Nhạc nền thiệp cưới (phát khi mở thiệp)</span>
+              <input
+                type="checkbox"
+                checked={config.musicEnabled}
+                onChange={(e) => onChange({ ...config, musicEnabled: e.target.checked })}
+              />
+            </label>
+
+            {config.musicEnabled && (
+              <div className="field-group">
+                <label className="field-label">Link file nhạc MP3 trực tiếp</label>
+                <input
+                  className="field-input"
+                  placeholder="https://example.com/wedding-song.mp3"
+                  value={config.musicUrl}
+                  onChange={(e) => onChange({ ...config, musicUrl: e.target.value })}
+                />
+              </div>
+            )}
 
             <button type="button" className="btn btn-sm" onClick={onReset}>
               <RotateCcw size={14} /> Khôi phục dữ liệu mẫu
@@ -401,6 +432,13 @@ export const StudioEditor: React.FC<StudioEditorProps> = ({
 
         {tab === 'story' && (
           <>
+            {hasOversizedEmbeddedImages(config) && (
+              <div className="editor-warning">
+                <strong>Lưu ý ảnh tải từ máy:</strong> Ảnh dung lượng lớn sẽ không nhúng vào URL
+                khi dùng <em>Copy Link Chia Sẻ</em>. Hãy dùng nút <strong>Tải file HTML</strong>{' '}
+                hoặc dán link ảnh công khai (Imgur, Cloudinary, Google Drive...) để chia sẻ qua link.
+              </div>
+            )}
             <div className="editor-card">
               <div className="editor-card-head">Ảnh bìa chính (Hero)</div>
               <input
@@ -629,13 +667,63 @@ export const StudioEditor: React.FC<StudioEditorProps> = ({
 
         {tab === 'guests' && (
           <>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div className="editor-card">
+              <div className="editor-card-head">Tạo link mời riêng cho từng khách</div>
+              <div style={{ display: 'flex', gap: 6 }}>
+                <input
+                  className="field-input"
+                  placeholder="VD: Anh Minh & Gia đình"
+                  value={inviteGuestName}
+                  onChange={(e) => setInviteGuestName(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  onClick={() => {
+                    if (!inviteGuestName.trim()) return;
+                    onCopyGuestLink(inviteGuestName.trim());
+                  }}
+                >
+                  <Link2 size={13} /> Copy
+                </button>
+              </div>
+              <div style={{ fontSize: '0.75rem', color: '#64748b' }}>
+                Thiệp sẽ hiển thị &ldquo;Trân trọng kính mời: [Tên khách]&rdquo; trên phong bì và đầu trang.
+              </div>
+            </div>
+
+            <div className="editor-card">
+              <div className="editor-card-head">Nhận RSVP &amp; Lời chúc tự động (Webhook)</div>
+              <input
+                className="field-input"
+                placeholder="Dán link Google Apps Script / Formspree (tùy chọn)"
+                value={config.webhookUrl}
+                onChange={(e) => onChange({ ...config, webhookUrl: e.target.value })}
+              />
+              <div style={{ fontSize: '0.75rem', color: '#64748b' }}>
+                Mặc định dữ liệu chỉ lưu trên trình duyệt của khách. Nhập Webhook để đẩy về Google
+                Sheet hoặc Email của bạn.
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
               <span className="field-label">
                 RSVP ({rsvps.length}) &amp; Lời chúc ({wishes.length})
               </span>
-              <button type="button" className="btn btn-sm" onClick={onClearGuests}>
-                Xóa dữ liệu test
-              </button>
+              <div style={{ display: 'flex', gap: 6 }}>
+                {rsvps.length > 0 && (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => exportRsvpsToCsv(rsvps, config.slug)}
+                  >
+                    <Download size={13} /> Xuất CSV
+                  </button>
+                )}
+                <button type="button" className="btn btn-sm" onClick={onClearGuests}>
+                  Xóa test
+                </button>
+              </div>
             </div>
             {rsvps.length === 0 ? (
               <div className="editor-card" style={{ color: '#64748b', fontSize: '0.82rem' }}>
@@ -650,7 +738,8 @@ export const StudioEditor: React.FC<StudioEditorProps> = ({
                     <span>{r.attending === 'yes' ? `Tham dự (${r.guestsCount})` : 'Vắng mặt'}</span>
                   </div>
                   <div style={{ fontSize: '0.78rem', color: '#475569' }}>
-                    {r.side} {r.phone ? `• ${r.phone}` : ''} {r.note ? `• ${r.note}` : ''}
+                    {SIDE_LABELS[r.side] || r.side} {r.phone ? `• ${r.phone}` : ''}{' '}
+                    {r.note ? `• ${r.note}` : ''}
                   </div>
                 </div>
               ))

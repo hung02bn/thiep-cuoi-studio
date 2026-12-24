@@ -1,4 +1,10 @@
-import { DEFAULT_WEDDING_CONFIG, WeddingConfig, WeddingThemeId } from '../types/wedding';
+import {
+  DEFAULT_WEDDING_CONFIG,
+  RsvpEntry,
+  SIDE_LABELS,
+  WeddingConfig,
+  WeddingThemeId,
+} from '../types/wedding';
 
 function toBase64Url(str: string): string {
   const bytes = new TextEncoder().encode(str);
@@ -20,13 +26,22 @@ function fromBase64Url(b64url: string): string {
   return new TextDecoder().decode(bytes);
 }
 
-export function encodeInviteToUrl(config: WeddingConfig): string {
+export function hasOversizedEmbeddedImages(config: WeddingConfig): boolean {
+  const heroTooLarge = config.heroImage.startsWith('data:') && config.heroImage.length > 24000;
+  const galleryTooLarge = config.galleryImages.some(
+    (u) => u.startsWith('data:') && u.length > 16000
+  );
+  return heroTooLarge || galleryTooLarge;
+}
+
+export function encodeInviteToUrl(config: WeddingConfig, guestName?: string): string {
   // Strip very large base64 images if needed so URL stays practical
   const compact: WeddingConfig = {
     ...config,
-    heroImage: config.heroImage.startsWith('data:') && config.heroImage.length > 24000
-      ? DEFAULT_WEDDING_CONFIG.heroImage
-      : config.heroImage,
+    heroImage:
+      config.heroImage.startsWith('data:') && config.heroImage.length > 24000
+        ? DEFAULT_WEDDING_CONFIG.heroImage
+        : config.heroImage,
     galleryImages: config.galleryImages.filter((u) => !u.startsWith('data:') || u.length <= 16000),
   };
   const encoded = toBase64Url(JSON.stringify(compact));
@@ -34,7 +49,19 @@ export function encodeInviteToUrl(config: WeddingConfig): string {
   url.search = '';
   url.hash = '';
   url.searchParams.set('invite', encoded);
+  if (guestName && guestName.trim()) {
+    url.searchParams.set('to', guestName.trim());
+  }
   return url.toString();
+}
+
+export function getGuestNameFromUrl(): string {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    return params.get('to')?.trim() || '';
+  } catch {
+    return '';
+  }
 }
 
 export function decodeInviteFromUrl(): WeddingConfig | null {
@@ -59,6 +86,126 @@ export function decodeInviteFromUrl(): WeddingConfig | null {
   } catch {
     return null;
   }
+}
+
+export async function postToWebhook(
+  webhookUrl: string,
+  payload: Record<string, unknown>
+): Promise<boolean> {
+  const url = webhookUrl.trim();
+  if (!url) return false;
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify(payload),
+    });
+    return res.ok;
+  } catch {
+    // Fallback for Google Apps Script / CORS-restricted webhooks
+    try {
+      await fetch(url, {
+        method: 'POST',
+        mode: 'no-cors',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(payload),
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+}
+
+function formatUtcCalendarStamp(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return (
+    `${date.getUTCFullYear()}${pad(date.getUTCMonth() + 1)}${pad(date.getUTCDate())}` +
+    `T${pad(date.getUTCHours())}${pad(date.getUTCMinutes())}${pad(date.getUTCSeconds())}Z`
+  );
+}
+
+function getWeddingCalendarMeta(config: WeddingConfig) {
+  const start = new Date(config.weddingDateIso);
+  const validStart = Number.isNaN(start.getTime()) ? new Date(Date.now() + 86400000) : start;
+  const end = new Date(validStart.getTime() + 3 * 60 * 60 * 1000);
+  const mainEvent =
+    config.events.length > 0 ? config.events[config.events.length - 1] : undefined;
+  const location = mainEvent
+    ? `${mainEvent.venueName}${mainEvent.address ? ` - ${mainEvent.address}` : ''}`
+    : config.groomAddress;
+  const title = `Lễ Cưới ${config.groomName} & ${config.brideName}`;
+  const details = `${config.heroGreeting}\n${config.lunarDateText}`;
+  return { validStart, end, location, title, details };
+}
+
+export function getGoogleCalendarUrl(config: WeddingConfig): string {
+  const { validStart, end, location, title, details } = getWeddingCalendarMeta(config);
+  const params = new URLSearchParams({
+    action: 'TEMPLATE',
+    text: title,
+    dates: `${formatUtcCalendarStamp(validStart)}/${formatUtcCalendarStamp(end)}`,
+    details,
+    location,
+  });
+  return `https://calendar.google.com/calendar/render?${params.toString()}`;
+}
+
+export function downloadIcsFile(config: WeddingConfig): void {
+  const { validStart, end, location, title, details } = getWeddingCalendarMeta(config);
+  const escIcs = (s: string) => s.replace(/\r?\n/g, '\\n').replace(/[,;]/g, '\\$&');
+  const ics = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//Thiep Cuoi Studio//VI',
+    'BEGIN:VEVENT',
+    `UID:${config.slug || 'wedding'}-${Date.now()}@thiepcuoistudio`,
+    `DTSTAMP:${formatUtcCalendarStamp(new Date())}`,
+    `DTSTART:${formatUtcCalendarStamp(validStart)}`,
+    `DTEND:${formatUtcCalendarStamp(end)}`,
+    `SUMMARY:${escIcs(title)}`,
+    `DESCRIPTION:${escIcs(details)}`,
+    `LOCATION:${escIcs(location)}`,
+    'END:VEVENT',
+    'END:VCALENDAR',
+  ].join('\r\n');
+
+  const blob = new Blob([ics], { type: 'text/calendar;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `le-cuoi-${config.slug || 'chung-doi'}.ics`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+export function exportRsvpsToCsv(rsvps: RsvpEntry[], slug: string): void {
+  const escCsv = (val: string | number) => `"${String(val).replace(/"/g, '""')}"`;
+  const headers = ['Họ tên', 'SĐT', 'Phía khách', 'Trạng thái', 'Số người', 'Ghi chú', 'Thời gian'];
+  const rows = rsvps.map((r) => [
+    r.name,
+    r.phone || '',
+    SIDE_LABELS[r.side] || r.side,
+    r.attending === 'yes' ? 'Sẽ tham dự' : 'Vắng mặt',
+    r.guestsCount,
+    r.note || '',
+    r.createdAt,
+  ]);
+  const csv = '\uFEFF' + [headers, ...rows].map((row) => row.map(escCsv).join(',')).join('\r\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `danh-sach-rsvp-${slug || 'khach-moi'}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
 }
 
 export function getVietQrUrl(bankBin: string, accountNumber: string, accountHolder: string): string {
@@ -89,7 +236,10 @@ function escapeHtml(str: string): string {
     .replace(/'/g, '&#39;');
 }
 
-const THEME_CSS_VARS: Record<WeddingThemeId, { bg: string; card: string; text: string; muted: string; primary: string; accent: string; border: string }> = {
+const THEME_CSS_VARS: Record<
+  WeddingThemeId,
+  { bg: string; card: string; text: string; muted: string; primary: string; accent: string; border: string }
+> = {
   'classic-crimson': {
     bg: '#fffaf5',
     card: '#ffffff',
@@ -130,8 +280,27 @@ const THEME_CSS_VARS: Record<WeddingThemeId, { bg: string; card: string; text: s
 
 export function generateStandaloneHtml(config: WeddingConfig): string {
   const t = THEME_CSS_VARS[config.theme] || THEME_CSS_VARS['classic-crimson'];
-  const groomQr = getVietQrUrl(config.banks.groom.bankBin, config.banks.groom.accountNumber, config.banks.groom.accountHolder);
-  const brideQr = getVietQrUrl(config.banks.bride.bankBin, config.banks.bride.accountNumber, config.banks.bride.accountHolder);
+  const groomQr = getVietQrUrl(
+    config.banks.groom.bankBin,
+    config.banks.groom.accountNumber,
+    config.banks.groom.accountHolder
+  );
+  const brideQr = getVietQrUrl(
+    config.banks.bride.bankBin,
+    config.banks.bride.accountNumber,
+    config.banks.bride.accountHolder
+  );
+  const gCalUrl = getGoogleCalendarUrl(config);
+  const hasMusic = Boolean(config.musicEnabled && config.musicUrl.trim());
+
+  const petalsHtml = config.showFallingPetals
+    ? `<div class="petals-layer" aria-hidden="true">${Array.from({ length: 12 })
+        .map(
+          (_, i) =>
+            `<span class="petal" style="left:${(i * 8.5 + 4) % 98}%;animation-duration:${7 + (i % 5) * 2}s;animation-delay:${(i % 4) * 1.2}s;"></span>`
+        )
+        .join('')}</div>`
+    : '';
 
   const eventsHtml = config.events
     .map(
@@ -158,7 +327,10 @@ export function generateStandaloneHtml(config: WeddingConfig): string {
     .join('');
 
   const galleryHtml = config.galleryImages
-    .map((src) => `<img src="${escapeHtml(src)}" alt="Ảnh cưới" class="gallery-img" loading="lazy" />`)
+    .map(
+      (src) =>
+        `<img src="${escapeHtml(src)}" alt="Ảnh cưới" class="gallery-img" loading="lazy" onclick="openLightbox(this.src)" />`
+    )
     .join('');
 
   return `<!doctype html>
@@ -171,12 +343,12 @@ export function generateStandaloneHtml(config: WeddingConfig): string {
   <style>
     :root { --bg:${t.bg}; --card:${t.card}; --text:${t.text}; --muted:${t.muted}; --primary:${t.primary}; --accent:${t.accent}; --border:${t.border}; }
     * { box-sizing:border-box; margin:0; padding:0; }
-    body { background:var(--bg); color:var(--text); font-family:'Be Vietnam Pro',sans-serif; line-height:1.65; }
-    .wrap { max-width:860px; margin:0 auto; padding:32px 18px 72px; }
+    body { background:var(--bg); color:var(--text); font-family:'Be Vietnam Pro',sans-serif; line-height:1.65; overflow-x:hidden; }
+    .wrap { max-width:860px; margin:0 auto; padding:32px 18px 72px; position:relative; z-index:2; }
     .hero { text-align:center; padding:44px 20px; background:var(--card); border:1px solid var(--border); border-radius:24px; box-shadow:0 18px 40px rgba(0,0,0,.06); margin-bottom:28px; }
     .script { font-family:'Great Vibes',cursive; font-size:clamp(2.4rem,6vw,4rem); color:var(--primary); line-height:1.2; margin:10px 0; }
-    .serif { font-family:'Playfair Display',serif; }
     .muted { color:var(--muted); font-size:0.95rem; }
+    .guest-banner { display:inline-block; margin:8px auto 6px; padding:6px 16px; border-radius:999px; border:1px solid var(--accent); background:var(--bg); font-size:0.92rem; font-weight:600; color:var(--primary); }
     .hero-img { width:100%; max-height:440px; object-fit:cover; border-radius:18px; margin-top:22px; }
     .countdown { display:grid; grid-template-columns:repeat(4,1fr); gap:10px; max-width:440px; margin:22px auto 0; }
     .cd-box { background:var(--bg); border:1px solid var(--border); border-radius:14px; padding:10px 6px; }
@@ -186,30 +358,41 @@ export function generateStandaloneHtml(config: WeddingConfig): string {
     .grid-2 { display:grid; grid-template-columns:repeat(auto-fit,minmax(250px,1fr)); gap:16px; }
     .card { background:var(--bg); border:1px solid var(--border); border-radius:16px; padding:18px; text-align:center; }
     .badge { display:inline-block; font-size:0.8rem; font-weight:600; color:var(--accent); border:1px solid var(--border); padding:4px 12px; border-radius:999px; margin-bottom:10px; }
-    .btn-outline { display:inline-block; margin-top:12px; padding:8px 16px; border:1px solid var(--primary); color:var(--primary); border-radius:999px; text-decoration:none; font-size:0.88rem; font-weight:600; }
+    .btn-outline { display:inline-block; margin-top:12px; padding:8px 16px; border:1px solid var(--primary); color:var(--primary); background:transparent; border-radius:999px; text-decoration:none; font-size:0.88rem; font-weight:600; cursor:pointer; }
     .timeline-item { border-left:2px solid var(--accent); padding:0 0 18px 16px; margin-left:8px; }
     .timeline-date { font-size:0.82rem; font-weight:700; color:var(--accent); }
     .gallery { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:12px; }
-    .gallery-img { width:100%; height:220px; object-fit:cover; border-radius:14px; }
+    .gallery-img { width:100%; height:220px; object-fit:cover; border-radius:14px; cursor:pointer; }
     .qr-img { width:200px; height:200px; object-fit:contain; border-radius:12px; background:#fff; padding:8px; margin:10px auto; display:block; border:1px solid var(--border); }
     .gate { position:fixed; inset:0; background:var(--bg); z-index:99; display:flex; align-items:center; justify-content:center; padding:24px; transition:opacity .5s; }
     .gate-card { max-width:440px; width:100%; background:var(--card); border:2px solid var(--accent); border-radius:24px; padding:36px 24px; text-align:center; box-shadow:0 24px 60px rgba(0,0,0,.15); }
     .btn-primary { margin-top:20px; padding:12px 28px; border:none; border-radius:999px; background:var(--primary); color:#fff; font-weight:600; font-size:1rem; cursor:pointer; }
+    .petals-layer { pointer-events:none; position:fixed; inset:0; overflow:hidden; z-index:1; }
+    .petal { position:absolute; top:-30px; width:12px; height:16px; background:var(--accent); opacity:0.28; border-radius:60% 40% 60% 40%; animation:petal-fall linear infinite; }
+    @keyframes petal-fall { 0% { transform:translateY(-20px) rotate(0deg); } 100% { transform:translateY(105vh) rotate(360deg); } }
+    .lightbox { position:fixed; inset:0; z-index:100; background:rgba(0,0,0,.85); display:none; align-items:center; justify-content:center; padding:20px; }
+    .lightbox.open { display:flex; }
+    .lightbox img { max-width:92vw; max-height:88vh; border-radius:14px; }
+    .music-fab { position:fixed; bottom:20px; right:20px; z-index:90; padding:10px 16px; border-radius:999px; border:1px solid var(--accent); background:var(--card); color:var(--primary); font-weight:600; font-size:0.85rem; cursor:pointer; box-shadow:0 10px 25px rgba(0,0,0,.15); }
   </style>
 </head>
 <body>
+  ${petalsHtml}
+  ${hasMusic ? `<audio id="bg-music" src="${escapeHtml(config.musicUrl)}" loop preload="none"></audio><button id="music-btn" class="music-fab" onclick="toggleMusic()">🎵 Bật nhạc</button>` : ''}
   ${config.showEnvelopeGate ? `
   <div id="gate" class="gate">
     <div class="gate-card">
       <div class="muted" style="letter-spacing:2px;text-transform:uppercase;font-size:.8rem;">Thiệp Mời Thành Hôn</div>
+      <div id="gate-guest" class="guest-banner" style="display:none;"></div>
       <div class="script">${escapeHtml(config.groomName)} &amp; ${escapeHtml(config.brideName)}</div>
       <p class="muted">${escapeHtml(config.lunarDateText)}</p>
-      <button class="btn-primary" onclick="document.getElementById('gate').style.opacity='0';setTimeout(()=>document.getElementById('gate').remove(),450)">Mở Thiệp Mời</button>
+      <button class="btn-primary" onclick="openGate()">Mở Thiệp Mời</button>
     </div>
   </div>` : ''}
   <div class="wrap">
     <section class="hero">
       <div class="muted" style="letter-spacing:2.5px;text-transform:uppercase;font-size:.82rem;">Save The Date</div>
+      <div id="hero-guest" class="guest-banner" style="display:none;"></div>
       <h1 class="script">${escapeHtml(config.groomName)} &amp; ${escapeHtml(config.brideName)}</h1>
       <p class="muted">${escapeHtml(config.heroGreeting)}</p>
       <p style="margin-top:8px;font-weight:600;color:var(--accent);">${escapeHtml(config.lunarDateText)}</p>
@@ -218,6 +401,9 @@ export function generateStandaloneHtml(config: WeddingConfig): string {
         <div class="cd-box"><div class="cd-num" id="h">0</div><div class="muted">Giờ</div></div>
         <div class="cd-box"><div class="cd-num" id="m">0</div><div class="muted">Phút</div></div>
         <div class="cd-box"><div class="cd-num" id="s">0</div><div class="muted">Giây</div></div>
+      </div>
+      <div>
+        <a class="btn-outline" href="${escapeHtml(gCalUrl)}" target="_blank" rel="noopener">📅 Thêm vào Google Calendar</a>
       </div>
       ${config.heroImage ? `<img src="${escapeHtml(config.heroImage)}" alt="Ảnh cưới" class="hero-img" />` : ''}
       <p class="muted" style="margin-top:18px;font-style:italic;">${escapeHtml(config.heroQuote)}</p>
@@ -258,6 +444,7 @@ export function generateStandaloneHtml(config: WeddingConfig): string {
           <p><strong>${escapeHtml(config.banks.groom.bankName)}</strong></p>
           <p>${escapeHtml(config.banks.groom.accountNumber)}</p>
           <p class="muted">${escapeHtml(config.banks.groom.accountHolder)}</p>
+          <button type="button" class="btn-outline" onclick="copyStk(this, '${escapeHtml(config.banks.groom.accountNumber)}')">Copy Số Tài Khoản</button>
         </div>
         <div class="card">
           <div class="badge">${escapeHtml(config.banks.bride.roleLabel)}</div>
@@ -265,11 +452,61 @@ export function generateStandaloneHtml(config: WeddingConfig): string {
           <p><strong>${escapeHtml(config.banks.bride.bankName)}</strong></p>
           <p>${escapeHtml(config.banks.bride.accountNumber)}</p>
           <p class="muted">${escapeHtml(config.banks.bride.accountHolder)}</p>
+          <button type="button" class="btn-outline" onclick="copyStk(this, '${escapeHtml(config.banks.bride.accountNumber)}')">Copy Số Tài Khoản</button>
         </div>
       </div>
     </section>
   </div>
+
+  <div id="lb" class="lightbox" onclick="this.classList.remove('open')">
+    <img id="lb-img" src="" alt="Ảnh phóng to" onclick="event.stopPropagation()" />
+  </div>
+
   <script>
+    (function(){
+      var to = new URLSearchParams(window.location.search).get('to');
+      if (to && to.trim()) {
+        var text = 'Trân trọng kính mời: ' + to.trim();
+        ['gate-guest', 'hero-guest'].forEach(function(id){
+          var el = document.getElementById(id);
+          if (el) { el.textContent = text; el.style.display = 'inline-block'; }
+        });
+      }
+    })();
+    function openGate() {
+      var gate = document.getElementById('gate');
+      if (gate) { gate.style.opacity = '0'; setTimeout(function(){ gate.remove(); }, 450); }
+      var audio = document.getElementById('bg-music');
+      var btn = document.getElementById('music-btn');
+      if (audio && audio.paused) {
+        audio.play().then(function(){ if (btn) btn.textContent = '🔊 Đang phát nhạc'; }).catch(function(){});
+      }
+    }
+    function toggleMusic() {
+      var audio = document.getElementById('bg-music');
+      var btn = document.getElementById('music-btn');
+      if (!audio) return;
+      if (audio.paused) {
+        audio.play().then(function(){ if (btn) btn.textContent = '🔊 Đang phát nhạc'; }).catch(function(){});
+      } else {
+        audio.pause();
+        if (btn) btn.textContent = '🎵 Bật nhạc';
+      }
+    }
+    function copyStk(btn, num) {
+      if (navigator.clipboard) {
+        navigator.clipboard.writeText(num).then(function(){
+          var old = btn.textContent;
+          btn.textContent = '✓ Đã copy STK';
+          setTimeout(function(){ btn.textContent = old; }, 1800);
+        });
+      }
+    }
+    function openLightbox(src) {
+      var lb = document.getElementById('lb');
+      var img = document.getElementById('lb-img');
+      if (lb && img) { img.src = src; lb.classList.add('open'); }
+    }
     const target = new Date("${escapeHtml(config.weddingDateIso)}").getTime();
     function tick() {
       const diff = Math.max(0, target - Date.now());

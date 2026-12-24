@@ -663,3 +663,52 @@ select {
     border-bottom: 1px solid var(--studio-border);
   }
 }
+
+.editor-warning {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid #f59e0b;
+  background: #fffbeb;
+  color: #92400e;
+  font-size: 0.79rem;
+  line-height: 1.45;
+}
+
+.inv-guest-banner {
+  display: inline-block;
+  margin: 8px auto 6px;
+  padding: 6px 16px;
+  border-radius: 999px;
+  border: 1px solid var(--inv-accent);
+  background: var(--inv-surface-soft);
+  color: var(--inv-primary);
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.inv-cal-actions {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.music-fab {
+  position: fixed;
+  bottom: 20px;
+  right: 20px;
+  z-index: 70;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 16px;
+  border-radius: 999px;
+  border: 1px solid var(--inv-accent);
+  background: var(--inv-surface);
+  color: var(--inv-primary);
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.16);
+}

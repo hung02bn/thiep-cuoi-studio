@@ -55,11 +55,20 @@ export interface RsvpEntry {
   createdAt: string;
 }
 
+export const SIDE_LABELS: Record<RsvpEntry['side'], string> = {
+  'nha-trai': 'Khách Nhà Trai',
+  'nha-gai': 'Khách Nhà Gái',
+  'ban-chung': 'Bạn chung',
+};
+
 export interface WeddingConfig {
   slug: string;
   theme: WeddingThemeId;
   showEnvelopeGate: boolean;
   showFallingPetals: boolean;
+  musicEnabled: boolean;
+  musicUrl: string;
+  webhookUrl: string;
   groomName: string;
   brideName: string;
   groomFather: string;
@@ -137,6 +146,9 @@ export const DEFAULT_WEDDING_CONFIG: WeddingConfig = {
   theme: 'classic-crimson',
   showEnvelopeGate: true,
   showFallingPetals: true,
+  musicEnabled: false,
+  musicUrl: '',
+  webhookUrl: '',
   groomName: 'Minh Đức',
   brideName: 'Khánh Linh',
   groomFather: 'Ông Nguyễn Văn Hùng',

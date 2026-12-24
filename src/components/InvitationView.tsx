@@ -1,23 +1,27 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Calendar,
+  CalendarPlus,
   Check,
   Copy,
   Gift,
   Heart,
   MapPin,
   MessageSquareHeart,
+  Music,
   Send,
   Sparkles,
   Users,
+  Volume2,
   X,
 } from 'lucide-react';
 import { GuestWish, RsvpEntry, WeddingConfig } from '../types/wedding';
-import { getVietQrUrl } from '../utils/share';
+import { downloadIcsFile, getGoogleCalendarUrl, getVietQrUrl } from '../utils/share';
 
 interface InvitationViewProps {
   config: WeddingConfig;
   wishes: GuestWish[];
+  guestName?: string;
   onAddWish: (name: string, message: string) => void;
   onAddRsvp: (entry: Omit<RsvpEntry, 'id' | 'createdAt'>) => void;
   isPreview?: boolean;
@@ -47,6 +51,7 @@ function calcCountdown(isoDate: string): CountdownState {
 export const InvitationView: React.FC<InvitationViewProps> = ({
   config,
   wishes,
+  guestName = '',
   onAddWish,
   onAddRsvp,
   isPreview = false,
@@ -55,6 +60,8 @@ export const InvitationView: React.FC<InvitationViewProps> = ({
   const [countdown, setCountdown] = useState<CountdownState>(() => calcCountdown(config.weddingDateIso));
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
 
   // RSVP form state
   const [rsvpName, setRsvpName] = useState('');
@@ -81,6 +88,39 @@ export const InvitationView: React.FC<InvitationViewProps> = ({
     }, 1000);
     return () => window.clearInterval(timer);
   }, [config.weddingDateIso]);
+
+  useEffect(() => {
+    if (!config.musicEnabled || !config.musicUrl.trim()) {
+      if (audioRef.current) {
+        audioRef.current.pause();
+      }
+      setIsPlaying(false);
+    }
+  }, [config.musicEnabled, config.musicUrl]);
+
+  const handleOpenGate = () => {
+    setGateOpen(true);
+    if (config.musicEnabled && config.musicUrl.trim() && audioRef.current) {
+      audioRef.current
+        .play()
+        .then(() => setIsPlaying(true))
+        .catch(() => {});
+    }
+  };
+
+  const toggleMusic = () => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    if (audio.paused) {
+      audio
+        .play()
+        .then(() => setIsPlaying(true))
+        .catch(() => {});
+    } else {
+      audio.pause();
+      setIsPlaying(false);
+    }
+  };
 
   const handleCopyAccount = async (key: string, text: string) => {
     try {
@@ -131,8 +171,24 @@ export const InvitationView: React.FC<InvitationViewProps> = ({
     config.banks.bride.accountHolder
   );
 
+  const hasMusic = Boolean(config.musicEnabled && config.musicUrl.trim() && !isPreview);
+
   return (
     <div className={`inv-root theme-${config.theme}`}>
+      {hasMusic && (
+        <>
+          <audio ref={audioRef} src={config.musicUrl} loop preload="none" />
+          <button
+            type="button"
+            className="music-fab"
+            onClick={toggleMusic}
+            aria-label={isPlaying ? 'Tạm dừng nhạc nền' : 'Phát nhạc nền'}
+          >
+            {isPlaying ? <Volume2 size={15} /> : <Music size={15} />}
+            {isPlaying ? 'Đang phát nhạc' : 'Bật nhạc'}
+          </button>
+        </>
+      )}
       {config.showFallingPetals && !isPreview && (
         <div className="petals-layer" aria-hidden="true">
           {Array.from({ length: 12 }).map((_, i) => (
@@ -156,6 +212,9 @@ export const InvitationView: React.FC<InvitationViewProps> = ({
               <Heart size={28} />
             </div>
             <div className="inv-kicker">Thiệp Mời Thành Hôn</div>
+            {guestName && (
+              <div className="inv-guest-banner">Trân trọng kính mời: {guestName}</div>
+            )}
             <div className="inv-script">
               {config.groomName} &amp; {config.brideName}
             </div>
@@ -166,7 +225,7 @@ export const InvitationView: React.FC<InvitationViewProps> = ({
               type="button"
               className="inv-btn"
               style={{ marginTop: '22px' }}
-              onClick={() => setGateOpen(true)}
+              onClick={handleOpenGate}
             >
               <Sparkles size={16} /> Mở Thiệp Mời
             </button>
@@ -178,6 +237,9 @@ export const InvitationView: React.FC<InvitationViewProps> = ({
         {/* Hero Card */}
         <section className="inv-card inv-hero">
           <div className="inv-kicker">Save The Date</div>
+          {guestName && (
+            <div className="inv-guest-banner">Trân trọng kính mời: {guestName}</div>
+          )}
           <h1 className="inv-script">
             {config.groomName} &amp; {config.brideName}
           </h1>
@@ -205,6 +267,26 @@ export const InvitationView: React.FC<InvitationViewProps> = ({
               <div className="inv-cd-val">{countdown.seconds}</div>
               <div className="inv-cd-lbl">Giây</div>
             </div>
+          </div>
+
+          <div className="inv-cal-actions">
+            <a
+              className="inv-btn-outline"
+              style={{ marginTop: 0 }}
+              href={getGoogleCalendarUrl(config)}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <CalendarPlus size={14} /> Thêm vào Google Calendar
+            </a>
+            <button
+              type="button"
+              className="inv-btn-outline"
+              style={{ marginTop: 0 }}
+              onClick={() => downloadIcsFile(config)}
+            >
+              <Calendar size={14} /> Tải lịch (.ics)
+            </button>
           </div>
 
           {config.heroImage && (
