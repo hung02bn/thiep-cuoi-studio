@@ -1,0 +1,53 @@
+/* Four Wedding Invitation Themes */
+
+.theme-classic-crimson {
+  --inv-bg: #fff9f4;
+  --inv-surface: #ffffff;
+  --inv-surface-soft: #fdf2ea;
+  --inv-text: #2a1815;
+  --inv-muted: #6f524c;
+  --inv-primary: #991b1b;
+  --inv-primary-contrast: #ffffff;
+  --inv-accent: #d97706;
+  --inv-border: #ead4c8;
+  --inv-shadow: 0 20px 45px rgba(153, 27, 27, 0.08);
+}
+
+.theme-ivory-minimal {
+  --inv-bg: #faf7f2;
+  --inv-surface: #ffffff;
+  --inv-surface-soft: #f3ede4;
+  --inv-text: #2b231d;
+  --inv-muted: #76675b;
+  --inv-primary: #3f362e;
+  --inv-primary-contrast: #ffffff;
+  --inv-accent: #b48a5a;
+  --inv-border: #e5dccf;
+  --inv-shadow: 0 20px 45px rgba(63, 54, 46, 0.07);
+}
+
+.theme-sage-garden {
+  --inv-bg: #f3f7f4;
+  --inv-surface: #ffffff;
+  --inv-surface-soft: #e9f1eb;
+  --inv-text: #1b2b22;
+  --inv-muted: #52695b;
+  --inv-primary: #2d5a43;
+  --inv-primary-contrast: #ffffff;
+  --inv-accent: #c08b5c;
+  --inv-border: #d2e0d6;
+  --inv-shadow: 0 20px 45px rgba(45, 90, 67, 0.08);
+}
+
+.theme-midnight-gold {
+  --inv-bg: #0f1420;
+  --inv-surface: #171e2e;
+  --inv-surface-soft: #1e2639;
+  --inv-text: #f5efe6;
+  --inv-muted: #b6ac99;
+  --inv-primary: #d4af37;
+  --inv-primary-contrast: #121622;
+  --inv-accent: #f3d98b;
+  --inv-border: #2e3850;
+  --inv-shadow: 0 24px 55px rgba(0, 0, 0, 0.45);
+}
