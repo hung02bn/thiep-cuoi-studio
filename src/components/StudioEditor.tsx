@@ -21,6 +21,7 @@ import {
 } from '../types/wedding';
 import {
   exportRsvpsToCsv,
+  GOOGLE_APPS_SCRIPT_TEMPLATE,
   hasOversizedEmbeddedImages,
   slugifyCouple,
 } from '../utils/share';
@@ -33,6 +34,7 @@ interface StudioEditorProps {
   onReset: () => void;
   onClearGuests: () => void;
   onCopyGuestLink: (guestName: string) => void;
+  onNotify?: (msg: string) => void;
 }
 
 type EditorTab = 'general' | 'family' | 'story' | 'gift' | 'guests';
@@ -71,6 +73,7 @@ export const StudioEditor: React.FC<StudioEditorProps> = ({
   onReset,
   onClearGuests,
   onCopyGuestLink,
+  onNotify,
 }) => {
   const [tab, setTab] = useState<EditorTab>('general');
   const [newPhotoUrl, setNewPhotoUrl] = useState('');
@@ -701,9 +704,24 @@ export const StudioEditor: React.FC<StudioEditorProps> = ({
                 onChange={(e) => onChange({ ...config, webhookUrl: e.target.value })}
               />
               <div style={{ fontSize: '0.75rem', color: '#64748b' }}>
-                Mặc định dữ liệu chỉ lưu trên trình duyệt của khách. Nhập Webhook để đẩy về Google
-                Sheet hoặc Email của bạn.
+                Khi dùng Google Apps Script có <code>doGet</code> + <code>doPost</code>, Sổ Lưu Bút
+                sẽ tự đồng bộ 2 chiều để mọi khách đều thấy lời chúc của nhau.
               </div>
+              <button
+                type="button"
+                className="btn btn-sm"
+                style={{ width: 'fit-content' }}
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(GOOGLE_APPS_SCRIPT_TEMPLATE);
+                    onNotify?.('Đã copy code Google Apps Script (2 chiều)!');
+                  } catch {
+                    onNotify?.('Không thể copy tự động, vui lòng copy từ hướng dẫn.');
+                  }
+                }}
+              >
+                Copy code Apps Script (2 chiều)
+              </button>
             </div>
 
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>

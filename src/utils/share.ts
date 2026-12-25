@@ -1,5 +1,6 @@
 import {
   DEFAULT_WEDDING_CONFIG,
+  GuestWish,
   RsvpEntry,
   SIDE_LABELS,
   WeddingConfig,
@@ -119,6 +120,122 @@ export async function postToWebhook(
     }
   }
 }
+
+export async function fetchWishesFromWebhook(
+  webhookUrl: string,
+  slug: string
+): Promise<GuestWish[] | null> {
+  const raw = webhookUrl.trim();
+  if (!raw) return null;
+  try {
+    const u = new URL(raw);
+    u.searchParams.set('type', 'wishes');
+    if (slug) {
+      u.searchParams.set('slug', slug);
+    }
+    const res = await fetch(u.toString(), {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as { wishes?: unknown } | unknown[];
+    const list = Array.isArray(json)
+      ? json
+      : json && typeof json === 'object' && Array.isArray(json.wishes)
+      ? json.wishes
+      : null;
+    if (!list) return null;
+
+    const result: GuestWish[] = [];
+    for (let i = 0; i < list.length; i++) {
+      const item = list[i] as Record<string, unknown> | null;
+      if (!item || typeof item !== 'object') continue;
+      const name = typeof item.name === 'string' ? item.name.trim() : '';
+      const message = typeof item.message === 'string' ? item.message.trim() : '';
+      if (!name || !message) continue;
+      result.push({
+        id: typeof item.id === 'string' && item.id ? item.id : `remote-${i}-${Date.now()}`,
+        name,
+        message,
+        createdAt:
+          typeof item.createdAt === 'string' && item.createdAt
+            ? item.createdAt
+            : new Date().toISOString(),
+      });
+    }
+    return result;
+  } catch {
+    return null;
+  }
+}
+
+export const GOOGLE_APPS_SCRIPT_TEMPLATE = `function doPost(e) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var data = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+
+  if (data.type === 'rsvp') {
+    var sheet = ss.getSheetByName('RSVP') || ss.insertSheet('RSVP');
+    if (sheet.getLastRow() === 0) {
+      sheet.appendRow(['Thời gian', 'Slug', 'Cặp đôi', 'Họ tên', 'SĐT', 'Phía khách', 'Tham dự', 'Số người', 'Ghi chú']);
+    }
+    sheet.appendRow([
+      data.createdAt || new Date().toISOString(),
+      data.slug || '',
+      data.couple || '',
+      data.name || '',
+      data.phone || '',
+      data.side || '',
+      data.attending === 'yes' ? 'Sẽ tham dự' : 'Vắng mặt',
+      data.guestsCount || 0,
+      data.note || ''
+    ]);
+  } else if (data.type === 'wish') {
+    var wSheet = ss.getSheetByName('LoiChuc') || ss.insertSheet('LoiChuc');
+    if (wSheet.getLastRow() === 0) {
+      wSheet.appendRow(['Thời gian', 'Slug', 'Cặp đôi', 'Tên khách', 'Lời chúc']);
+    }
+    wSheet.appendRow([
+      data.createdAt || new Date().toISOString(),
+      data.slug || '',
+      data.couple || '',
+      data.name || '',
+      data.message || ''
+    ]);
+  }
+
+  return ContentService
+    .createTextOutput(JSON.stringify({ ok: true }))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+function doGet(e) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var wSheet = ss.getSheetByName('LoiChuc');
+  var targetSlug = (e && e.parameter && e.parameter.slug) || '';
+  var wishes = [];
+
+  if (wSheet && wSheet.getLastRow() > 1) {
+    var rows = wSheet.getRange(2, 1, wSheet.getLastRow() - 1, 5).getValues();
+    for (var i = rows.length - 1; i >= 0; i--) {
+      var row = rows[i];
+      var rowSlug = String(row[1] || '');
+      if (targetSlug && rowSlug && rowSlug !== targetSlug) continue;
+      var name = String(row[3] || '').trim();
+      var message = String(row[4] || '').trim();
+      if (!name || !message) continue;
+      wishes.push({
+        id: 'gs-' + (i + 2),
+        createdAt: String(row[0] || ''),
+        name: name,
+        message: message
+      });
+    }
+  }
+
+  return ContentService
+    .createTextOutput(JSON.stringify({ wishes: wishes }))
+    .setMimeType(ContentService.MimeType.JSON);
+}`;
 
 function formatUtcCalendarStamp(date: Date): string {
   const pad = (n: number) => String(n).padStart(2, '0');

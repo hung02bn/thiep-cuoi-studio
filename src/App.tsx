@@ -20,11 +20,12 @@ import {
   resetDraftConfig,
   saveDraftConfig,
 } from './services/storage';
-import { GuestWish, RsvpEntry, THEMES, WeddingConfig } from './types/wedding';
+import { DEFAULT_WISHES, GuestWish, RsvpEntry, THEMES, WeddingConfig } from './types/wedding';
 import {
   decodeInviteFromUrl,
   downloadStandaloneHtml,
   encodeInviteToUrl,
+  fetchWishesFromWebhook,
   getGuestNameFromUrl,
   hasOversizedEmbeddedImages,
   postToWebhook,
@@ -57,6 +58,27 @@ export function App() {
     setWishes(loadWishes(config.slug));
     setRsvps(loadRsvps(config.slug));
   }, [config.slug]);
+
+  useEffect(() => {
+    const url = config.webhookUrl.trim();
+    if (!url) return;
+    let cancelled = false;
+    fetchWishesFromWebhook(url, config.slug).then((remote) => {
+      if (cancelled || !remote || remote.length === 0) return;
+      setWishes((prev) => {
+        const defaultKeys = new Set(DEFAULT_WISHES.map((w) => `${w.name}|${w.message}`));
+        const remoteKeys = new Set(remote.map((w) => `${w.name}|${w.message}`));
+        const localOnly = prev.filter((w) => {
+          const key = `${w.name}|${w.message}`;
+          return !defaultKeys.has(key) && !remoteKeys.has(key);
+        });
+        return [...localOnly, ...remote];
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [config.webhookUrl, config.slug]);
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -222,6 +244,7 @@ export function App() {
             showToast('Đã xóa dữ liệu khách thử nghiệm');
           }}
           onCopyGuestLink={handleCopyGuestLink}
+          onNotify={showToast}
         />
 
         <section className="preview-pane">
