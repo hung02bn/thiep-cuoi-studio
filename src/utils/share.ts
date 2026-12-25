@@ -65,25 +65,124 @@ export function getGuestNameFromUrl(): string {
   }
 }
 
+export function getInviteIdFromUrl(): string {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    return params.get('id')?.trim() || '';
+  } catch {
+    return '';
+  }
+}
+
+export function buildShortInviteUrl(id: string, guestName?: string): string {
+  const url = new URL(window.location.origin + window.location.pathname);
+  url.searchParams.set('id', id);
+  if (guestName && guestName.trim()) {
+    url.searchParams.set('to', guestName.trim());
+  }
+  return url.toString();
+}
+
+function mergeWeddingConfig(parsed: Partial<WeddingConfig>): WeddingConfig {
+  return {
+    ...DEFAULT_WEDDING_CONFIG,
+    ...parsed,
+    banks: {
+      groom: { ...DEFAULT_WEDDING_CONFIG.banks.groom, ...(parsed.banks?.groom ?? {}) },
+      bride: { ...DEFAULT_WEDDING_CONFIG.banks.bride, ...(parsed.banks?.bride ?? {}) },
+    },
+    events: Array.isArray(parsed.events) ? parsed.events : DEFAULT_WEDDING_CONFIG.events,
+    story: Array.isArray(parsed.story) ? parsed.story : DEFAULT_WEDDING_CONFIG.story,
+    galleryImages: Array.isArray(parsed.galleryImages)
+      ? parsed.galleryImages
+      : DEFAULT_WEDDING_CONFIG.galleryImages,
+  };
+}
+
+export async function createCloudInvite(config: WeddingConfig): Promise<string | null> {
+  try {
+    const res = await fetch('/api/invites', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ config }),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { ok?: boolean; id?: string };
+    return data.ok && typeof data.id === 'string' ? data.id : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchCloudInvite(id: string): Promise<WeddingConfig | null> {
+  try {
+    const res = await fetch(`/api/invites/${encodeURIComponent(id)}`, {
+      headers: { Accept: 'application/json' },
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { ok?: boolean; config?: Partial<WeddingConfig> };
+    if (!data.ok || !data.config) return null;
+    return mergeWeddingConfig(data.config);
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchCloudWishes(id: string): Promise<GuestWish[] | null> {
+  try {
+    const res = await fetch(`/api/invites/${encodeURIComponent(id)}/wishes`, {
+      headers: { Accept: 'application/json' },
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { ok?: boolean; wishes?: GuestWish[] };
+    return data.ok && Array.isArray(data.wishes) ? data.wishes : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function postCloudWish(
+  id: string,
+  name: string,
+  message: string
+): Promise<GuestWish[] | null> {
+  try {
+    const res = await fetch(`/api/invites/${encodeURIComponent(id)}/wishes`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ name, message }),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { ok?: boolean; wishes?: GuestWish[] };
+    return data.ok && Array.isArray(data.wishes) ? data.wishes : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function postCloudRsvp(
+  id: string,
+  entry: Omit<RsvpEntry, 'id' | 'createdAt'>
+): Promise<boolean> {
+  try {
+    const res = await fetch(`/api/invites/${encodeURIComponent(id)}/rsvps`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(entry),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
 export function decodeInviteFromUrl(): WeddingConfig | null {
   try {
     const params = new URLSearchParams(window.location.search);
     const token = params.get('invite');
     if (!token) return null;
     const parsed = JSON.parse(fromBase64Url(token)) as Partial<WeddingConfig>;
-    return {
-      ...DEFAULT_WEDDING_CONFIG,
-      ...parsed,
-      banks: {
-        groom: { ...DEFAULT_WEDDING_CONFIG.banks.groom, ...(parsed.banks?.groom ?? {}) },
-        bride: { ...DEFAULT_WEDDING_CONFIG.banks.bride, ...(parsed.banks?.bride ?? {}) },
-      },
-      events: Array.isArray(parsed.events) ? parsed.events : DEFAULT_WEDDING_CONFIG.events,
-      story: Array.isArray(parsed.story) ? parsed.story : DEFAULT_WEDDING_CONFIG.story,
-      galleryImages: Array.isArray(parsed.galleryImages)
-        ? parsed.galleryImages
-        : DEFAULT_WEDDING_CONFIG.galleryImages,
-    };
+    return mergeWeddingConfig(parsed);
   } catch {
     return null;
   }

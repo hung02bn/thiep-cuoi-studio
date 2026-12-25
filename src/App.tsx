@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Download,
   Edit3,
@@ -22,23 +22,38 @@ import {
 } from './services/storage';
 import { DEFAULT_WISHES, GuestWish, RsvpEntry, THEMES, WeddingConfig } from './types/wedding';
 import {
+  buildShortInviteUrl,
+  createCloudInvite,
   decodeInviteFromUrl,
   downloadStandaloneHtml,
   encodeInviteToUrl,
+  fetchCloudInvite,
+  fetchCloudWishes,
   fetchWishesFromWebhook,
   getGuestNameFromUrl,
+  getInviteIdFromUrl,
   hasOversizedEmbeddedImages,
+  postCloudRsvp,
+  postCloudWish,
   postToWebhook,
 } from './utils/share';
 
 export function App() {
+  const [cloudInviteId] = useState<string>(() => getInviteIdFromUrl());
   const [sharedInvite] = useState<WeddingConfig | null>(() => decodeInviteFromUrl());
   const [guestName] = useState<string>(() => getGuestNameFromUrl());
+  const isGuestOnlyLink = Boolean(cloudInviteId || sharedInvite);
+
   const [config, setConfig] = useState<WeddingConfig>(() => sharedInvite ?? loadDraftConfig());
-  const [mode, setMode] = useState<'studio' | 'guest'>(() => (sharedInvite ? 'guest' : 'studio'));
+  const [loadingCloud, setLoadingCloud] = useState<boolean>(() => Boolean(cloudInviteId));
+  const [cloudNotFound, setCloudNotFound] = useState<boolean>(false);
+  const [savingLink, setSavingLink] = useState<boolean>(false);
+  const publishedRef = useRef<{ snapshot: string; id: string } | null>(null);
+
+  const [mode, setMode] = useState<'studio' | 'guest'>(() => (isGuestOnlyLink ? 'guest' : 'studio'));
   const [device, setDevice] = useState<'desktop' | 'mobile'>('desktop');
   const [wishes, setWishes] = useState<GuestWish[]>(() =>
-    loadWishes(config.slug, !sharedInvite)
+    loadWishes(config.slug, !isGuestOnlyLink)
   );
   const [rsvps, setRsvps] = useState<RsvpEntry[]>(() => loadRsvps(config.slug));
   const [toast, setToast] = useState<string | null>(null);
@@ -51,15 +66,41 @@ export function App() {
   }, [mode, config.groomName, config.brideName]);
 
   useEffect(() => {
-    if (!sharedInvite) {
+    if (!isGuestOnlyLink) {
       saveDraftConfig(config);
     }
-  }, [config, sharedInvite]);
+  }, [config, isGuestOnlyLink]);
 
   useEffect(() => {
+    if (!cloudInviteId) return;
+    let cancelled = false;
+    setLoadingCloud(true);
+    Promise.all([fetchCloudInvite(cloudInviteId), fetchCloudWishes(cloudInviteId)]).then(
+      ([remoteConfig, remoteWishes]) => {
+        if (cancelled) return;
+        if (!remoteConfig) {
+          setCloudNotFound(true);
+          setLoadingCloud(false);
+          return;
+        }
+        setConfig(remoteConfig);
+        if (remoteWishes) {
+          setWishes(remoteWishes);
+        }
+        setCloudNotFound(false);
+        setLoadingCloud(false);
+      }
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [cloudInviteId]);
+
+  useEffect(() => {
+    if (cloudInviteId) return;
     setWishes(loadWishes(config.slug, !sharedInvite));
     setRsvps(loadRsvps(config.slug));
-  }, [config.slug, sharedInvite]);
+  }, [config.slug, sharedInvite, cloudInviteId]);
 
   useEffect(() => {
     const url = config.webhookUrl.trim();
@@ -96,21 +137,67 @@ export function App() {
     }
   };
 
+  const resolveShareUrl = async (
+    targetGuest?: string
+  ): Promise<{ url: string; isShort: boolean }> => {
+    const snapshot = JSON.stringify(config);
+    if (publishedRef.current && publishedRef.current.snapshot === snapshot) {
+      return {
+        url: buildShortInviteUrl(publishedRef.current.id, targetGuest),
+        isShort: true,
+      };
+    }
+    const id = await createCloudInvite(config);
+    if (id) {
+      publishedRef.current = { snapshot, id };
+      return {
+        url: buildShortInviteUrl(id, targetGuest),
+        isShort: true,
+      };
+    }
+    return {
+      url: encodeInviteToUrl(config, targetGuest),
+      isShort: false,
+    };
+  };
+
   const handleCopyShareLink = async () => {
-    const shareUrl = encodeInviteToUrl(config);
-    const msg = hasOversizedEmbeddedImages(config)
-      ? 'Đã copy link! (Ảnh tải từ máy quá lớn nên đã giữ ảnh mẫu; hãy tải file HTML nếu muốn giữ ảnh gốc).'
-      : 'Đã copy link thiệp cưới! Gửi ngay cho bạn bè.';
-    await copyUrlToClipboard(shareUrl, msg);
+    if (savingLink) return;
+    setSavingLink(true);
+    try {
+      const { url, isShort } = await resolveShareUrl();
+      const msg = isShort
+        ? 'Đã tạo & copy link thiệp cưới siêu gọn!'
+        : hasOversizedEmbeddedImages(config)
+        ? 'Đã copy link! (Ảnh tải từ máy quá lớn nên đã giữ ảnh mẫu; hãy tải file HTML nếu muốn giữ ảnh gốc).'
+        : 'Đã copy link thiệp cưới! Gửi ngay cho bạn bè.';
+      await copyUrlToClipboard(url, msg);
+    } finally {
+      setSavingLink(false);
+    }
   };
 
   const handleCopyGuestLink = async (name: string) => {
-    const shareUrl = encodeInviteToUrl(config, name);
-    await copyUrlToClipboard(shareUrl, `Đã copy link mời riêng cho "${name}"!`);
+    if (savingLink) return;
+    setSavingLink(true);
+    try {
+      const { url } = await resolveShareUrl(name);
+      await copyUrlToClipboard(url, `Đã copy link mời riêng cho "${name}"!`);
+    } finally {
+      setSavingLink(false);
+    }
   };
 
   const handleAddWish = (name: string, message: string) => {
-    setWishes(addWish(config.slug, name, message));
+    const localUpdated = addWish(config.slug, name, message);
+    setWishes(localUpdated);
+    if (cloudInviteId) {
+      void postCloudWish(cloudInviteId, name, message).then((serverWishes) => {
+        if (serverWishes) {
+          setWishes(serverWishes);
+        }
+      });
+    }
     if (config.webhookUrl.trim()) {
       void postToWebhook(config.webhookUrl, {
         type: 'wish',
@@ -125,6 +212,9 @@ export function App() {
 
   const handleAddRsvp = (entry: Omit<RsvpEntry, 'id' | 'createdAt'>) => {
     setRsvps(addRsvp(config.slug, entry));
+    if (cloudInviteId) {
+      void postCloudRsvp(cloudInviteId, entry);
+    }
     if (config.webhookUrl.trim()) {
       void postToWebhook(config.webhookUrl, {
         type: 'rsvp',
@@ -136,11 +226,42 @@ export function App() {
     }
   };
 
+  if (loadingCloud) {
+    return (
+      <div className="inv-root theme-classic-crimson" style={{ display: 'grid', placeItems: 'center' }}>
+        <div className="inv-card" style={{ maxWidth: 420, textAlign: 'center' }}>
+          <div className="inv-kicker">Thiệp Cưới Studio</div>
+          <p style={{ color: 'var(--inv-muted)', marginTop: 8 }}>Đang mở thiệp mời...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (cloudNotFound) {
+    return (
+      <div className="inv-root theme-classic-crimson" style={{ display: 'grid', placeItems: 'center' }}>
+        <div className="inv-card" style={{ maxWidth: 460, textAlign: 'center' }}>
+          <div className="inv-kicker">Không tìm thấy thiệp</div>
+          <p style={{ color: 'var(--inv-muted)', marginTop: 10 }}>
+            Link thiệp cưới này không tồn tại hoặc đã bị xóa.
+          </p>
+          <a
+            href={window.location.pathname}
+            className="inv-btn"
+            style={{ marginTop: 18, textDecoration: 'none' }}
+          >
+            <Heart size={15} /> Tự tạo thiệp cưới mới
+          </a>
+        </div>
+      </div>
+    );
+  }
+
   if (mode === 'guest') {
     return (
       <>
         <div className="guest-topbar">
-          {!sharedInvite ? (
+          {!isGuestOnlyLink ? (
             <button
               type="button"
               className="btn btn-accent"
@@ -212,8 +333,13 @@ export function App() {
             <Eye size={15} /> Xem chế độ Khách
           </button>
 
-          <button type="button" className="btn btn-primary" onClick={handleCopyShareLink}>
-            <Link2 size={15} /> Copy Link Chia Sẻ
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={handleCopyShareLink}
+            disabled={savingLink}
+          >
+            <Link2 size={15} /> {savingLink ? 'Đang tạo link...' : 'Copy Link Chia Sẻ'}
           </button>
 
           <button
