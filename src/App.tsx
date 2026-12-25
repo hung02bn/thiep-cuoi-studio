@@ -37,7 +37,9 @@ export function App() {
   const [config, setConfig] = useState<WeddingConfig>(() => sharedInvite ?? loadDraftConfig());
   const [mode, setMode] = useState<'studio' | 'guest'>(() => (sharedInvite ? 'guest' : 'studio'));
   const [device, setDevice] = useState<'desktop' | 'mobile'>('desktop');
-  const [wishes, setWishes] = useState<GuestWish[]>(() => loadWishes(config.slug));
+  const [wishes, setWishes] = useState<GuestWish[]>(() =>
+    loadWishes(config.slug, !sharedInvite)
+  );
   const [rsvps, setRsvps] = useState<RsvpEntry[]>(() => loadRsvps(config.slug));
   const [toast, setToast] = useState<string | null>(null);
 
@@ -55,9 +57,9 @@ export function App() {
   }, [config, sharedInvite]);
 
   useEffect(() => {
-    setWishes(loadWishes(config.slug));
+    setWishes(loadWishes(config.slug, !sharedInvite));
     setRsvps(loadRsvps(config.slug));
-  }, [config.slug]);
+  }, [config.slug, sharedInvite]);
 
   useEffect(() => {
     const url = config.webhookUrl.trim();
@@ -239,7 +241,7 @@ export function App() {
           }}
           onClearGuests={() => {
             clearGuestData(config.slug);
-            setWishes(loadWishes(config.slug));
+            setWishes(loadWishes(config.slug, !sharedInvite));
             setRsvps([]);
             showToast('Đã xóa dữ liệu khách thử nghiệm');
           }}

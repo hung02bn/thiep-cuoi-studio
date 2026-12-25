@@ -50,19 +50,21 @@ export function resetDraftConfig(): WeddingConfig {
   return DEFAULT_WEDDING_CONFIG;
 }
 
-export function loadWishes(slug: string): GuestWish[] {
+export function loadWishes(slug: string, allowSampleFallback = false): GuestWish[] {
+  const fallback =
+    allowSampleFallback && slug === DEFAULT_WEDDING_CONFIG.slug ? DEFAULT_WISHES : [];
   try {
     const raw = localStorage.getItem(`${WISHES_PREFIX}${slug}`);
-    if (!raw) return DEFAULT_WISHES;
+    if (!raw) return fallback;
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : DEFAULT_WISHES;
+    return Array.isArray(parsed) ? parsed : fallback;
   } catch {
-    return DEFAULT_WISHES;
+    return fallback;
   }
 }
 
 export function addWish(slug: string, name: string, message: string): GuestWish[] {
-  const current = loadWishes(slug);
+  const current = loadWishes(slug, false);
   const next: GuestWish[] = [
     {
       id: `w-${Date.now()}`,

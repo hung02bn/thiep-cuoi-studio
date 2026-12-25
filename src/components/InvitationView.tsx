@@ -536,14 +536,24 @@ export const InvitationView: React.FC<InvitationViewProps> = ({
               </form>
 
               <div className="inv-wish-list">
-                {wishes.map((w) => (
-                  <div key={w.id} className="inv-wish-item">
-                    <div style={{ fontWeight: 700, fontSize: '0.88rem', color: 'var(--inv-primary)' }}>
-                      {w.name}
-                    </div>
-                    <div style={{ fontSize: '0.86rem', marginTop: 2 }}>{w.message}</div>
+                {wishes.length === 0 ? (
+                  <div
+                    className="inv-wish-item"
+                    style={{ color: 'var(--inv-muted)', fontSize: '0.86rem', textAlign: 'center' }}
+                  >
+                    Hãy là người đầu tiên gửi lời chúc phúc đến {config.groomName} &amp;{' '}
+                    {config.brideName}!
                   </div>
-                ))}
+                ) : (
+                  wishes.map((w) => (
+                    <div key={w.id} className="inv-wish-item">
+                      <div style={{ fontWeight: 700, fontSize: '0.88rem', color: 'var(--inv-primary)' }}>
+                        {w.name}
+                      </div>
+                      <div style={{ fontSize: '0.86rem', marginTop: 2 }}>{w.message}</div>
+                    </div>
+                  ))
+                )}
               </div>
             </div>
           </div>
